@@ -1,0 +1,53 @@
+name: MX4D 예매 오픈 확인
+
+on:
+  schedule:
+    - cron: "3-59/10 * * * *"   # 10분마다. 비공개 저장소라면 "17 * * * *" (1시간마다)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check=확인, test=디스코드 테스트, dump=상영관 목록, resend=기록 비우고 전부 다시 알림"
+        type: choice
+        options: [check, test, dump, resend]
+        default: check
+
+permissions:
+  contents: write   # state.json 저장용
+
+concurrency:
+  group: mx4d-alert
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: 실행
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTION: ${{ vars.DISCORD_MENTION }}
+          MOVIE_KEYWORDS: ${{ vars.MOVIE_KEYWORDS }}
+          MODE: ${{ inputs.mode || 'check' }}
+        run: |
+          case "$MODE" in
+            test)   python mx4d_alert.py --test ;;
+            dump)   python mx4d_alert.py --dump ;;
+            resend) echo '{"seen": []}' > state.json; python mx4d_alert.py --once ;;
+            *)      python mx4d_alert.py --once ;;
+          esac
+      - name: 알림 기록 저장
+        run: |
+          [ -f state.json ] || exit 0
+          git add state.json
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: 알림 기록 갱신"
+          git pull --rebase
+          git push
